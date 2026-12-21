@@ -1,0 +1,49 @@
+name: Build Bloody Rabbit
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: Windows
+          - os: macos-latest
+            name: macOS
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "build/BloodyRabbit_artefacts/Release/VST3", "build/BloodyRabbit_artefacts/Release/Standalone" -DestinationPath BloodyRabbit-Windows.zip
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cd build/BloodyRabbit_artefacts/Release
+          tar -czf "$GITHUB_WORKSPACE/BloodyRabbit-macOS.tar.gz" VST3 AU Standalone
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: BloodyRabbit-${{ matrix.name }}
+          path: |
+            BloodyRabbit-Windows.zip
+            BloodyRabbit-macOS.tar.gz
+          if-no-files-found: error
