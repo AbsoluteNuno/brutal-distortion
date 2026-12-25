@@ -39,7 +39,10 @@ juce_add_plugin(BloodyRabbit
 # Embeds the cab IR and the logo inside the plugin
 juce_add_binary_data(BRAssets SOURCES
     Assets/cab.wav
-    Assets/logo.png)
+    Assets/logo.png
+    Assets/bg.jpg
+    Assets/overlay.png
+    Assets/knob.png)
 
 target_sources(BloodyRabbit PRIVATE
     Source/PluginProcessor.cpp

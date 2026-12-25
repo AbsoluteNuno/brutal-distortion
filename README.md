@@ -1,9 +1,6 @@
-# Bloody Rabbit – guitar amp plugin (VST3 / AU / Standalone)
+# Bloody Rabbit – brutal death / slam amp head (VST3 / AU / Standalone)
 
-Signal chain: Noise Gate → Overdrive pedal → Amp (Clean / Dirty, Gain, Bass, Mid, Treble, Presence) → Cab IR (Carvin 4x12 Eminence, embedded) → Reverb pedal → Master.
+Six knobs: GAIN, BASS, MID, TREBLE, PRESENCE, MASTER. All at noon (5) = the reference tone.
+Signal chain: tight noise gate -> 4-stage high-gain preamp (identified from a reference recording) -> cab IR ("Bark", embedded) -> master.
 
-Built with JUCE 8 (https://juce.com – AGPLv3 / commercial licence).
-Push to GitHub and the "Build Bloody Rabbit" action compiles Windows + macOS builds (Actions tab → latest run → Artifacts).
-
-- Replace `Assets/cab.wav` to change the default IR (or use LOAD IR inside the plugin).
-- Replace `Assets/logo.png` to change the logo.
+Built with JUCE 8 (AGPLv3 / commercial). Push to GitHub and the "Build Bloody Rabbit" action builds Windows + macOS.

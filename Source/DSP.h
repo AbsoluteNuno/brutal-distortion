@@ -75,6 +75,12 @@ struct Biquad
         setRaw (1 + al * A, -2 * c, 1 - al * A, 1 + al / A, -2 * c, 1 - al / A);
     }
 
+    void highpass (double fs, double f, double Q)
+    {
+        const double w = 2.0 * kPi * f / fs, c = std::cos (w), al = std::sin (w) / (2.0 * Q);
+        setRaw ((1 + c) / 2, -(1 + c), (1 + c) / 2, 1 + al, -2 * c, 1 - al);
+    }
+
     void lowpass (double fs, double f, double Q)
     {
         const double w = 2.0 * kPi * f / fs, c = std::cos (w), al = std::sin (w) / (2.0 * Q);
@@ -147,118 +153,103 @@ private:
 //==============================================================================
 struct AmpParams
 {
-    bool  dirty = true;
-    float gain = 5, bass = 5, mid = 5, treble = 5, presence = 5; // 0..10
-    bool  odOn = false;
-    float odDrive = 5, odTone = 5, odLevel = 5;                   // 0..10
+    float gain = 5, bass = 5, mid = 5, treble = 5, presence = 5; // 0..10, noon = 5
 };
 
-// Overdrive pedal + clean/dirty preamp + tone stack + power amp.
-// Must be run at the OVERSAMPLED rate (prepare() gets that rate).
+// Brutal high-gain preamp, identified from a reference recording (DI -> reference amp).
+// Runs at the OVERSAMPLED rate (prepare() receives that rate).
 class Amp
 {
 public:
     void prepare (double osRate)
     {
         fs = osRate;
-        for (auto* s : { &sCleanGain, &sG1, &sG2, &sDirtyMix, &sOdMix, &sOdG, &sOdLevel })
-            s->init (fs, 12.0);
+        for (auto* s : { &sG1, &sG2, &sG3 }) s->init (fs, 12.0);
 
-        odPreHP.set (fs, 80.0);   odHP.set (fs, 720.0);   odDC.set (fs, 20.0);
-        cleanHP.set (fs, 50.0);   dirtyHP.set (fs, 95.0);
-        dc1.set (fs, 25.0); dc2.set (fs, 25.0); dc3.set (fs, 25.0);
-        lp1.set (fs, 6500.0); lp2.set (fs, 5500.0);
-        hpInter.set (fs, 140.0);
-        fizz.lowpass (fs, 7000.0, 0.6);
+        // pre-distortion shaping
+        preLs.lowShelf (fs, 150.0, -3.1680);
+        prePk.peak (fs, 800.0000, 6.8640, 0.6710);
+        tight.highpass (fs, 129.7492, 0.75);
+
+        // inter-stage filters
+        dc1.set (fs, 25.0); dc2.set (fs, 25.0); dc3.set (fs, 25.0); dc4.set (fs, 25.0);
+        lp1.set (fs, 3724.9562); lp2.set (fs, 4610.1290); lp3.set (fs, 1542.7334);
+        hpInter.set (fs, 1200.0000); hp3.set (fs, 788.7715);
+
+        // voicing EQ (fitted to the reference tone with every knob at noon)
+        voLs.lowShelf  (fs, 212.7231, 16.0000);
+        voPk1.peak     (fs, 210.0150, -11.3159, 1.1191);
+        voPk2.peak     (fs, 500.0000, -12.0000, 0.5397);
+        voPk3.peak     (fs, 1704.4207, 1.5997, 3.0000);
+        voHs.highShelf (fs, 4323.9934, 11.7276);
+        voLp.lowpass   (fs, 7657.5981, 0.8754);
+        voGain = dbToLin (-14.5683f + kTrimDb);
+
         reset();
         needSnap = true;
     }
 
     void reset()
     {
-        for (auto* l : { &odPreHP.lp, &odHP.lp, &odDC.lp, &cleanHP.lp, &dirtyHP.lp, &dc1.lp, &dc2.lp, &dc3.lp, &hpInter.lp })
-            l->reset();
-        odLP.reset(); lp1.reset(); lp2.reset();
-        fizz.reset();
-        for (auto* b : { &cBass, &cMid, &cTreble, &dBass, &dMid, &dTreble, &cPres, &dPres }) b->reset();
+        preLs.reset(); prePk.reset(); tight.reset();
+        for (auto* l : { &dc1.lp, &dc2.lp, &dc3.lp, &dc4.lp, &hpInter.lp, &hp3.lp }) l->reset();
+        lp1.reset(); lp2.reset(); lp3.reset();
+        for (auto* b : { &voLs, &voPk1, &voPk2, &voPk3, &voHs, &voLp, &tBass, &tMid, &tTreble, &tPres }) b->reset();
     }
 
     void update (const AmpParams& p)
     {
-        const float g = p.gain / 10.0f;
+        const float k = p.gain - 5.0f;               // noon = the reference setting
+        sG1.set (dbToLin (43.8000f + 3.0f * k), needSnap);
+        sG2.set (dbToLin (6.6000f + 1.0f * k), needSnap);
+        sG3.set (dbToLin (21.8000f + 0.6f * k), needSnap);
 
-        sCleanGain.set (dbToLin (8.0f + 16.0f * g), needSnap);
-        sG1.set        (dbToLin (2.0f + 36.0f * g), needSnap);
-        sG2.set        (dbToLin (6.0f + 10.0f * g), needSnap);
-        sDirtyMix.set  (p.dirty ? 1.0f : 0.0f, needSnap);
-
-        // Overdrive (Tube-Screamer style: mid-hump clipping stage + tone + level)
-        const float d = p.odDrive / 10.0f, t = p.odTone / 10.0f, l = p.odLevel / 10.0f;
-        sOdMix.set   (p.odOn ? 1.0f : 0.0f, needSnap);
-        sOdG.set     (1.0f + 40.0f * d * d, needSnap);
-        sOdLevel.set (dbToLin (-18.0f + 30.0f * l), needSnap);
-        odLP.set (fs, 700.0 * std::pow (10.0, (double) t));
-
-        // Tone stacks (different voicing per channel)
-        const double b = (p.bass - 5.0f) * 2.4, m = (p.mid - 5.0f) * 2.4, tr = (p.treble - 5.0f) * 2.4;
-        cBass.lowShelf (fs, 120.0, b);  cMid.peak (fs, 500.0, m, 0.8);  cTreble.highShelf (fs, 3000.0, tr);
-        dBass.lowShelf (fs, 100.0, b);  dMid.peak (fs, 700.0, m, 0.9);  dTreble.highShelf (fs, 3500.0, tr);
-
-        const double pr = p.presence / 10.0 * 9.0;
-        cPres.highShelf (fs, 4500.0, pr);
-        dPres.highShelf (fs, 4000.0, pr);
-
+        tBass.lowShelf   (fs, 100.0, (p.bass - 5.0f) * 2.4);
+        tMid.peak        (fs, 700.0, (p.mid - 5.0f) * 2.4, 0.9);
+        tTreble.highShelf (fs, 3500.0, (p.treble - 5.0f) * 2.4);
+        tPres.highShelf  (fs, 4000.0, (p.presence - 5.0f) * 1.8);
         needSnap = false;
     }
 
     float process (float x)
     {
-        // ---------------- Overdrive pedal ----------------
-        const float odMix = sOdMix.next(), odG = sOdG.next(), odLevel = sOdLevel.next();
-        float o = odPreHP.process (x);
-        o = o + odHP.process (o) * (odG - 1.0f);        // gain rises above ~720 Hz
-        o = std::tanh (o) * 0.7f;                         // soft clip
-        o = odLP.process (o);                             // tone
-        o = odDC.process (o) * odLevel;
-        x = x * (1.0f - odMix) + o * odMix;
+        const float g1 = sG1.next(), g2 = sG2.next(), g3 = sG3.next();
 
-        // ---------------- Clean channel ----------------
-        float c = cleanHP.process (x) * sCleanGain.next();
-        c = std::tanh (c);
-        c = cTreble.process (cMid.process (cBass.process (c)));
-        c = std::tanh (c * 0.9f) / 0.9f;
-        c = cPres.process (c);
-
-        // ---------------- Dirty channel ----------------
-        const float g1 = sG1.next(), g2 = sG2.next();
-        float d = dirtyHP.process (x) * g1;
-        d = asymClip (d);
+        float d = tight.process (preLs.process (prePk.process (x)));
+        d = clip1 (d * g1);                                // stage 1
         d = lp1.process (dc1.process (d));
-        d = hpInter.process (d) * g2;
-        d = asymClip (d);
+        d = clip1 (hpInter.process (d) * g2);              // stage 2
         d = lp2.process (dc2.process (d));
-        d = std::tanh (d * 3.0f);
-        d = dc3.process (d) * 0.5f;
-        d = fizz.process (d);
-        d = dTreble.process (dMid.process (dBass.process (d)));
-        d = std::tanh (d * 1.5f) / 1.5f;
-        d = dPres.process (d);
+        d = std::tanh (hp3.process (d) * g3);              // stage 3
+        d = lp3.process (dc3.process (d));
+        d = std::tanh (d * 13.5519f);                    // stage 4
+        d = dc4.process (d) * 0.5f;
 
-        const float mix = sDirtyMix.next();
-        float out = (c * (1.0f - mix) + d * mix * 0.8f) * 0.9f;
-        if (! std::isfinite (out)) out = 0.0f;
-        return out;
+        d = voLp.process (voHs.process (voPk3.process (voPk2.process (voPk1.process (voLs.process (d))))));
+        d *= voGain;
+        d = tTreble.process (tMid.process (tBass.process (d)));
+        d = tPres.process (d);
+        return std::isfinite (d) ? d : 0.0f;
     }
 
+    static constexpr float kTrimDb = 0.56f;   // overall output trim (calibrated against the reference)
+
 private:
-    static float asymClip (float x) { return std::tanh (x + 0.10f) - 0.0996680f; }
+    static float clip1 (float x)
+    {
+        const float bias = 0.1056f, h = 0.0660f;
+        const float t  = std::tanh (x + bias) - std::tanh (bias);
+        const float hc = std::fmax (-1.0f, std::fmin (1.0f, x + bias)) - std::fmax (-1.0f, std::fmin (1.0f, bias));
+        return (1.0f - h) * t + h * hc;
+    }
 
     double fs = 44100.0;
     bool needSnap = true;
-    Smooth sCleanGain, sG1, sG2, sDirtyMix, sOdMix, sOdG, sOdLevel;
-    OnePoleHP odPreHP, odHP, odDC, cleanHP, dirtyHP, dc1, dc2, dc3, hpInter;
-    OnePoleLP odLP, lp1, lp2;
-    Biquad fizz, cBass, cMid, cTreble, dBass, dMid, dTreble, cPres, dPres;
+    float voGain = 1.0f;
+    Smooth sG1, sG2, sG3;
+    OnePoleHP dc1, dc2, dc3, dc4, hpInter, hp3;
+    OnePoleLP lp1, lp2, lp3;
+    Biquad preLs, prePk, tight, voLs, voPk1, voPk2, voPk3, voHs, voLp, tBass, tMid, tTreble, tPres;
 };
 
 } // namespace br

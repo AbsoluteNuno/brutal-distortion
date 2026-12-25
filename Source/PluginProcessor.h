@@ -22,7 +22,7 @@ public:
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 3.0; }
+    double getTailLengthSeconds() const override { return 0.5; }
 
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
@@ -33,37 +33,23 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
-    // Cabinet IR handling (message thread)
-    void loadDefaultIR();
-    bool loadIRFromFile (const juce::File& file);
-    juce::String getIRName() const { return irName; }
-
     juce::AudioProcessorValueTreeState apvts;
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
-    bool loadIRFromReader (std::unique_ptr<juce::AudioFormatReader> reader);
+    void loadCabIR();
     void processMono (float* data, int numSamples);
 
-    // parameter pointers
-    std::atomic<float> *pDirty, *pGain, *pBass, *pMid, *pTreble, *pPresence, *pMaster,
-                       *pOdOn, *pOdDrive, *pOdTone, *pOdLevel,
-                       *pGateOn, *pGateThresh,
-                       *pRevOn, *pRevSize, *pRevTone, *pRevMix,
-                       *pCabOn;
+    std::atomic<float> *pGain, *pBass, *pMid, *pTreble, *pPresence, *pMaster;
 
     br::NoiseGate gate;
     br::Amp amp;
     std::unique_ptr<juce::dsp::Oversampling<float>> oversampler;
     juce::dsp::Convolution convolution;
-    juce::Reverb reverb;
     juce::SmoothedValue<float> masterSmooth;
 
     juce::AudioBuffer<float> monoBuffer;
     int preparedBlockSize = 512;
-    double currentSampleRate = 44100.0;
-
-    juce::String irName, customIRPath;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BloodyRabbitProcessor)
 };
